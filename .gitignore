@@ -1,0 +1,28 @@
+# Everything the scripts download or build. No data goes in the repo.
+/data/
+/results/
+/logs/
+*.parquet
+*.npz
+*.pkl
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# LaTeX build files
+report/*.aux
+report/*.bbl
+report/*.blg
+report/*.fdb_latexmk
+report/*.fls
+report/*.log
+report/*.out
+report/*.synctex.gz
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/

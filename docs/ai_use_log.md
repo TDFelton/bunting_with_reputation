@@ -1,0 +1,15 @@
+# AI Use Log — DATA 448 Final Project
+
+Tool: Claude Code (model: Claude Opus 5.5). Kept per the course AI policy (syllabus statement B) so AI use can be cited in the report. Decision numbers (Dxxx) point to `docs/decisions.md` and `docs/doc.md`; the full entry-by-entry log is in `docs/ai_use_log_before_table_2026-12-13.md`.
+
+| Date | What was asked | What was produced | What Thomas changed |
+|---|---|---|---|
+| 2026-10-26 to 10-28 | Phase 0: set up the project, pull the data, run the data checks, plan the model. | Project layout and config; Statcast 2023–2026 pull; the brief's data checks and `reports/phase_0.md`; PLAN.md and CLAUDE.md updated for each design choice. | Chose the RE24 reward, a binary alignment (Strategic vs. Normal) in the state, four attack zones, a pitch-by-pitch PA simulator, and eligibility for every hitter with a sprint speed. |
+| 2026-10-28 to 11-26 | Phase 1: tables, batter features and the PA simulator. | Savant attack-zone labels for every pitch (2023–25 re-labeled to the 2026 definition); PA and pitch tables; RE24/RE288; as-of batter features; bunt histories; swing, take, ball-in-play and bunt models; an exact count-chain solver and a pitch-by-pitch simulator, validated on 182,143 held-out 2026 PAs; `reports/phase_1.md`. | Set the as-of (no look-ahead) rule, the zone re-labeling, situation- and strike-level bunt pieces, and dropping intentional walks; approved Phase 1 (D155). |
+| 2026-11-26 to 11-27 | Phase 2: opponent tests (memory, alignment, alignment's effect on hits, zone mix). | Belief and alignment models with batter-clustered errors; profile-likelihood and CV choice of the memory; the two-belief design; alignment effects on grounders and bunts (m); the zone mix with a batter jackknife; `reports/phase_2.md`. | Chose fit on 2023–24, choose on 2025, test once on 2026 (D173); cut Phases 5 and 9 and folded 6 into 4 (D185); approved Phase 2 (D190). |
+| 2026-11-27 to 12-04 | Phase 3: the MDP, DP, baselines and validation. | One MDP per hitter (612 hitters), policy and value iteration, the season bunt cap, a validation gate; many rebuilds to fix heavy bunting (bunt skill, speed and depth-based safe rates); rolling 2026 test; `reports/phase_3.md`. | One belief again with a bunt cap (D199); no bunt with third occupied (D245); a 200-PA memory (D257); approved `depth35_full_pl200_no3` as the final model (D259). |
+| 2026-12-03 to 12-05 | Phase 4: Q-learning graded against the DP optimum. | Learning environment, exact, coarse and belief-blind Q-learners, 30 hitters × 20 seeds × 100 million PAs, wrong-model planners, `reports/phase_4.md`. | Chose the Phase 4 design; approved Phase 4 (D281). |
+| 2026-12-05 | Phase 7: playoff series. | Finite-horizon solver (backward induction), postseason-adjusted pieces, memories 5–200 (exact for 5 and 10), `reports/phase_7.md`. | Chose the memories, postseason blend and no cap; approved Phase 7 (D267). |
+| 2026-12-05 | Phase 8: sensitivity, player results, figures. | Bunt-value cuts, γ = 0.995, player table, H1 test, speed × xwOBA map, figures in `results/final/`, `reports/phase_8.md`. | Approved Phase 8 (D284). |
+
+

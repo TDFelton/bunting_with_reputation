@@ -1,0 +1,304 @@
+# Decisions
+
+One dated line per decision Thomas approved, oldest first. Assumptions Claude Code made
+without explicit approval are tagged **[assumption]** until Thomas confirms them.
+
+- 2026-10-16: Core design approved (Oct 16 design record). Summarized in CLAUDE.md, "The model".
+- 2026-10-26: "Stage 1" of the build means Phase 0 (setup, data pull, data checks).
+- 2026-10-26: Files arranged to the CLAUDE.md layout: `CLAUDE (1).md` renamed to `CLAUDE.md`; `PLAN.md` moved to `docs/PLAN.md`.
+- 2026-10-26: Use the existing Miniconda env `baseball` (Python 3.11.15) instead of a project `.venv`. Added pytest 9.1.1 to it. `requirements.txt` pins the installed versions.
+- 2026-10-26: Run brief Check 3 (positioning CSV export) in full: if 3B/1B depth in feet is available, it may make the model more accurate. Any switch from alignment labels to depth is a separate design decision.
+- 2026-10-26 **[assumption]**: `bunt_data_checks_brief.md` moved to `docs/data_checks_brief.md`, the path CLAUDE.md and PLAN.md use.
+- 2026-10-26 **[assumption]**: The data-check report goes to `reports/data_checks_report.md` (PLAN Phase 0), not the project root (brief).
+- 2026-10-26 **[assumption]**: Statcast pulls use a project-only pybaseball cache (`~/.pybaseball/cache_buntrl`), so no day files cached by another project get mixed in.
+- 2026-10-26 **[assumption]**: A PA is a `(game_pk, at_bat_number)` whose final pitch has `events` other than `truncated_pa`. This reproduces B-Ref PA totals exactly in 2023–2026.
+- 2026-10-26 **[assumption]**: Bunt attempt = any `foul_bunt` / `missed_bunt` / `bunt_foul_tip` pitch, or an in-play final pitch whose `des` contains the whole word "bunt" or "bunts". Groups assigned in this order: bunt strikeout, bunt in play, other ending.
+- 2026-10-26 **[assumption]**: Check 3 requests used each page's defaults, except `shift=0` and team-page `batSide=R`.
+- 2026-10-28: Phase 0 approved ("I agree with all your comments"). The Phase 0 assumptions above are confirmed.
+- 2026-10-28 (Q1): PA run value = **RE24 run value**: RE(state at the next PA) − RE(state at this PA) + runs scored in the PA, from a run-expectancy table computed from our own data. Replaces summed `delta_run_exp`, which is kept only as a reported comparison.
+- 2026-10-28 (Q2): Alignment is still taken from the PA's **first** pitch. When the report cites MLB or Savant alignment figures, it notes that they use the last pitch.
+- 2026-10-28 (Q3): Savant's depth-in-feet positioning data is not collected. Test 1 uses the alignment labels.
+- 2026-10-28 (Q4): Fair bunts that end in an error or fielder's choice can't be identified. The gap (at most 43–87 a season) is accepted and documented in the selection-bias discussion.
+- 2026-10-28 (Q5): No re-pull of the 2026 postseason for now.
+- 2026-10-28 (Q6): Oct 26 refinement #8 (check the sign of `delta_run_exp`) approved. It's done: batting team's view, so no flip.
+- 2026-10-28 (design change): The **realized infield alignment f** is part of the state: s = (base-out, b, f). Each PA, f is drawn from p(non-standard | b, xwOBA, sprint speed, base-out). The batter sees it before deciding. The categories of f follow ASK A5. That gives 24 × 101 × 2 = 4,848 states, or 7,272 with three labels.
+- 2026-10-28 (design change): The "game state" in p(non-standard) is **base-out only**. Inning, score and the other Test 1 controls stay in the fit and are averaged over the 2026 situations for the batter's lineup slot.
+- 2026-10-28 (design change): The reward depends on the realized alignment f, for both actions.
+- 2026-10-28 (design change): **Pitch location = Savant's four attack zones z** (Heart / Shadow / Chase / Waste).
+  - Zone shares depend on b and xwOBA, with count as a control.
+  - Each pitch is valued with a base-out × count run-expectancy table (RE288), whose pitch values add up to the PA's RE24 value.
+  - Location affects **both** the swing-away and the bunt reward. This replaces Assumption 13.
+- 2026-10-28 (ASK A5): f uses the **three infield labels**: `Standard`, `Infield shade` and `Strategic`, giving 24 × 101 × 3 = 7,272 states.
+  - Statcast has no finer depth categories per PA. MLB's glossary defines Strategic as "any other tactical alignment", with an infielder playing in or holding the line, an outfield rover and a fifth infielder as examples.
+  - So corners-in, infield-in and guarding-the-lines can't be told apart.
+  - The outfield label is not used.
+- 2026-10-28 (design change): The pitch-zone mix also depends on **sprint speed**: π(z | b, xwOBA, sprint speed), with count as a control.
+- 2026-10-28 (ASK A8, part 1): The RE24 and RE288 tables are built from the **2023–2025** regular seasons. Those seasons share the rules 2026 uses, and 2026 doesn't value its own PAs. Part 2, how PAs in innings 9 and later are valued, is still open.
+- 2026-10-28 (ASK D4): The belief-blind agent sees **base-out and alignment**. It lives in the **same environment**: its alignments are drawn using b; it just can't see b.
+- 2026-10-28 (correction): PLAN Assumption 9 said the labels don't record corners playing in. MLB's glossary shows they do, inside `Strategic`. The assumption is reworded.
+- 2026-10-28: **`Strategic` stays one label.** It can't be split into corners-in, everyone-in or first-base-in: no per-PA source records those (Statcast labels, Check 3, and the saved StatsAPI feed, which lists only who plays each position).
+  - The alignment draw and the rewards are both by base-out state, so the model already treats `Strategic` differently by situation.
+  - `checks/check2b_alignment_by_state.py` shows it is mostly infield-in with a runner on third only and fewer than two outs (64–76% of those PAs), and common in bunt situations. That reading is inferred.
+- 2026-10-28 (ASK A5, revised): f is **binary: Strategic vs. Normal**. Normal = `Standard` or `Infield shade`. That gives 24 × 101 × 2 = 4,848 states, and replaces the three-label choice above.
+  - Test 1 goes back to a logistic regression for P(Strategic). Test 2 gives one m.
+  - A shade's effect on pulled grounders becomes part of the Normal baseline.
+- 2026-10-28: The pitch-zone mix does **not** depend on game state ("doesn't seem necessary"). Base-out stays a control in the Test 3 fit and is averaged out.
+- 2026-10-28 (ASK B5): **No** b × xwOBA or b × speed interactions in the zone model, to keep the project in scope.
+- 2026-10-28 (design change): **Barrel rate removed.** Batter features x = (sprint speed, xwOBA).
+  - This affects the swing-away model, the Phase 2 controls and Phase 8.
+  - ASK G2 is dropped, and H1 now reads "fast, low-xwOBA hitters".
+- 2026-10-28 (ASK A1): **Every 2026 hitter with a Savant sprint speed gets an MDP**, with no PA minimum. Hitters without a sprint speed are left out.
+  - Small samples are pooled by Bayesian shrinkage toward similar hitters and the average batter.
+  - The exact rule (which inputs, toward what) is ASK A1b, with a proposal in PLAN 1.2.
+- 2026-10-28: **The forget rate is chosen by how well beliefs predict real Strategic alignments.** That's Test 1's profile likelihood over a ρ grid, with a batter-grouped held-out log-loss check.
+  - ρ̂ is the main value everywhere; 0.01 / 0.03 / 0.10 are sensitivity.
+- 2026-10-28 (ASK A4, names): **Zones are Heart / Fringe / Chase / Waste.**
+  - **[assumption]** Fringe is Savant's Shadow zone with the same boundaries; the boundaries are still A4.
+- 2026-10-28 (ASK A1b): **xwOBA and sprint speed get an exact Bayesian posterior with a fitted prior**.
+  - True value ~ Normal(μ, τ²); observed ~ Normal(true, σ²/n). μ, τ² and σ² are fitted by maximum marginal likelihood, and posterior means are used everywhere.
+  - Rates from a batter's own PAs shrink toward similar hitters, then the league.
+- 2026-10-28 (design change): **The reward comes from a pitch-by-pitch PA simulator** (the lean version). Per pitch: zone, then take / swing / bunt, then the result and the count.
+  - Ball-in-play outcomes depend on zone, features, alignment and base-out. Runner advancement comes from real 2023–2025 plays.
+  - DP uses the exact expectation from the count chain, and the learners sample from the same simulator.
+  - This replaces the swing-away baseline model, the per-pitch zone values and the residual pools; ASK A7 is dropped.
+  - Phase 9 is likely to be cut for time.
+- 2026-10-28: **Bunt PAs are built from real bunt PAs.** They start at the count of a real first attempt, then run pitch by pitch, with the rates of bunting again, taking or swinging away after a failed attempt taken from the data. A two-strike foul bunt is a strikeout.
+- 2026-10-28: **Baserunning during the PA (steals, wild pitches, pickoffs) is left out of the simulator.** Phase 1 measures how much of real RE24 it accounts for.
+- 2026-10-28 (design change): "Sampled for each simulation" means **a fresh draw every simulated PA**: a new alignment for the next PA and new pitch zones for this one.
+  - The fitted models stay fixed, and model uncertainty is covered by the Phase 8 CI sweeps.
+  - DP uses the expected values of the same draws, so DP and the learners still solve the same MDP.
+- 2026-10-28: Thomas asked for a stop, a summary and his OK after **every substep** of the build, not only at phase checkpoints and ASKs.
+- 2026-10-28 (ASK A4): Zone boundaries are **Statcast/Savant's own attack-zone classification**, not a rule of our own. Heart / Shadow / Chase / Waste; we call Shadow "Fringe".
+  - How each pitch gets Savant's label (its own per-pitch labels, or a formula verified against them) is substep 1c.
+- 2026-10-28 (ASK A8, part 2): PAs in innings 9 and later are **valued the same way** as earlier PAs.
+  - The same formula and the same 2023–2025 table apply: RE(next PA's state) − RE(this PA's state) + runs, with RE = 0 when the half-inning (or game) ends.
+  - The table itself is still built from innings 1–8 only (F1, confirmed). Thomas: "I care more about reputation than inning/game state specific bunt recommendations."
+- 2026-10-28 (ASK A9): **The simulator is fitted on 2023–2025.** That leaves 2026 as a held-out season for validating it (PLAN 1.8).
+  - **F3 (a):** this covers every simulator piece: pitch responses, ball-in-play outcomes, bunt pieces and runner advancement. 2026's bunt PAs are used only for validation.
+  - **F2 (a):** fitting uses each hitter's **own same-season** sprint speed and xwOBA for 2023, 2024 and 2025, shrunk the same way as 2026 (A1b).
+- 2026-10-28 (F4): **Attack zones are treated as the same across 2023–2026.** Savant labels each pitch against that season's own zone, so no adjustment is made for 2026's mid-plate, height-based zone. Test 3's years are left to Phase 2.
+- 2026-10-28 (ASK A4, method): **Download Savant's label for every pitch**, using its search's "Attack Zones" filter, one request per zone and date window. The condition was that the labels "are truly the four zones".
+  - Checked on two full days (2025-06-15 and 2026-06-14; 8,359 located pitches): the four zones never share a pitch and together label every located pitch.
+  - They agree **100%** with Tango's boundaries (Heart 0–66.67%, Shadow 66.67–133.33%, Chase 133.33–200%, Waste beyond 200%), with two details settled by the data:
+    - The 100% border is the zone widened by the ball's radius on every side.
+    - A pitch's % is the larger of its side-to-side and up-down values.
+  - In 2026 Savant uses 2026's own `sz_top`/`sz_bot` (height-based) and mid-plate location. See `results/phase1/attack_zone_sample.json`.
+- 2026-10-28: **Pitches without a location are dropped** and treated as if they don't exist in the simulations. That's about 0.4% of pitches, 2,714–3,060 a season: pitch-clock automatic balls and strikes, plus untracked pitches. They have no attack zone.
+  - **[assumption]** This applies to the pitch-level simulator pieces (fitting and validation). The PA table, the RE24/RE288 tables and each PA's run value still use every PA, since a pitch's count comes from its own row.
+- 2026-10-30: **PAs with no first-pitch alignment label are dropped as a whole**, every pitch in them, from the simulations (fitting and validation) and from every fit that uses f (Tests 1–2). Thomas leaned toward dropping the whole PA rather than only its pitches.
+  - That's 5,029 regular-season and 85 postseason PAs in 2023–2026, 0.5–0.9% a season.
+  - They stay in the PA table, the RE tables, PA run values and the **bunt histories**: opponents saw any bunt in them, whether or not the alignment was recorded (confirmed 2026-11-02).
+- 2026-10-30: **Substitutes get lineup slots.** A PA's slot is its place in its team's batting-order cycle: the n-th PA of a team-game (n = 0, 1, …) is slot n mod 9 + 1. So a substitute gets the slot he bats in. This replaces "substitutes get no slot" (PLAN Assumption 18).
+  - Checked:
+    - In 100% of starters' 2023–2026 PAs, the cycle slot equals the slot they started in.
+    - It matches MLB StatsAPI's official `battingOrder` for all 68 PAs of game 822926, including its 3 substitutes.
+  - An `is_starter` flag marks batters among their team's first 9 PAs. Substitutes are 3.7–5.0% of PAs.
+- 2026-10-30 (idea, decide at Phase 7): a **quick second fit on postseason data**, since postseason play is "much different" from the regular season. Added to PLAN Phase 7 as ASK F4.
+- 2026-10-30: The order of games within a day (doubleheaders) in the bunt histories is a non-issue (Thomas). No special handling.
+- 2026-11-02: **The postseason fit is in the plan** (Phase 7, ASK F4). Postseason data are thin (12,682 PAs, 204 bunt-attempt PAs), so its estimates are shrunk toward the regular-season ones.
+  - **[assumption]** That's how I read "add this in the plan". Which pieces get a postseason fit is left open in F4.
+- 2026-11-02: Substitutes' lineup slots are not checked against MLB's batting order in more games. The 100% cycle check is enough (Thomas).
+- 2026-11-02 (Q1 a): The RE24 and RE288 tables average over **real PAs only**, as in Phase 0. Keys that aren't PAs (`truncated_pa`, no `events`) are left out of the averages, though any runs scored in them still count toward the runs that follow. Including them would move no RE24 value by more than 0.009 runs (`results/phase1/re_checks.json`). Thomas: rare cases, and this is not a stolen-base or defensive model.
+- 2026-11-02 (Q2 a): Phase 8 gets a **table-noise check**: re-solve a few batters with each season's RE table in place of the pooled one.
+- 2026-11-02: **`docs/doc.md` tracks every feature, data engineering, cleaning and curation step, with the rationale. It is append-only:** nothing in it is ever deleted or modified, only added to.
+- 2026-11-02: **1.1c (pitch table) is on hold** until Thomas decides how to handle the noise in RE values and the thin bunt data. He raised pooling and synthetic bunt data as options to brainstorm.
+- 2026-11-02 (A1): **After validating on 2026, every simulator piece is refit on 2023–2026** for the final model. Whether the RE tables also move to 2023–2026 is open.
+- 2026-11-02 (A2): No 2021–2022 data; it brings in pre-rule-change shifts.
+- 2026-11-02 (A3): No AAA data for now, "save for later if no noticeable trend". **[assumption]** That means revisit it only if the opponent tests find no noticeable trend.
+- 2026-11-02 (B1): No additive model for bunt outcomes, for now.
+- 2026-11-02 (B2): **Sparse bunt cells use hierarchical shrinkage.** The exact groups are still ASK A6.
+- 2026-11-02 (B3): The Markov-chain RE is a sensitivity. **[assumption]** The empirical tables stay the main ones.
+- 2026-11-02 (C1, D1): No resample-and-re-solve report and no synthetic bunts. **[assumption]** The Phase 8 table-noise check (Q2 a) stays; it is a separate, smaller check.
+- 2026-11-02: **Figures are static** (PNGs written by scripts) unless Thomas asks otherwise.
+- 2026-11-02 (correction): Phase 0 said the error and fielder's-choice bunt gap makes bunts look worse. The data show the opposite: those plays average −0.132 runs (`docs/doc.md` D042). A4 is pending Thomas's decision.
+- 2026-11-02 (A4 a): **Look up MLB's batted-ball tag for candidate plays.** Done: 372 plays in 368 games, 143 hidden fair bunts found (`docs/doc.md` D045). Not yet applied to the PA table.
+- 2026-11-02: **The RE tables also refit on 2023–2026 for the final model**, after validation with the 2023–2025 table.
+- 2026-11-02 (open): Thomas asked whether using 2026 in RE is leakage. The refit isn't, but the plan leaks 2026 into its own validation through the zone mix, batter features and possibly the alignment model (`docs/doc.md` D047). Waiting on his decision. He is also deciding whether to keep the Markov chain, based on the explanation.
+- 2026-11-02: **Batter features never use future values.** For a PA on May 15, use data through May 14 (Thomas). Same-date PAs are left out.
+- 2026-11-02: **A PA uses only its own first-pitch alignment** (Thomas).
+- 2026-11-02: **RE tables stay on 2023–2025 during validation**, to be thorough (Thomas). The final model still uses 2023–2026.
+- 2026-11-02: **The Markov chain is kept:** the main RE288 reference for the simulator check, next to the real-innings table, and a Phase 8 sensitivity. It doesn't enter the reward.
+- 2026-11-02 (open): Thomas agrees to one rule for validation and wants to settle its wording. Still to decide: as-of features in the training data too, where a batter's value starts each season, and sprint speed. Applying the 143 recovered bunts is also waiting on him.
+- 2026-11-02: **Validation rule accepted: when predicting a PA, use only what was known before that PA started.** After validation, everything refits on 2023–2026. See `docs/doc.md` D054.
+- 2026-11-02: **Training uses as-of features too.** This replaces F2.
+- 2026-11-02: **Each batter's xwOBA starts each season from his prior-season estimate. Rookies have no data and get a flag.**
+- 2026-11-02: **Sprint speed is the prior season's. Rookies get their current-season value, and a missing value on opening day.**
+  - **[assumption]** A rookie is a batter with no season earlier in our range (back to 2022); a returning player uses his most recent earlier season; "opening day" is the rookie's first game; the flag lasts his whole rookie season.
+- 2026-11-02 (A4): **Hidden bunts are applied to the PA table:** 144 plays, flagged by `bunt_from_mlb_tag`, with the text-only label kept in `bunt_class_text`. This supersedes Phase 0 Q4.
+- 2026-11-02 (open, raises F4): the 2026 zone shift looks like relabeling. Re-labeling 2025's pitches the 2026 way changes 13.39% of their zones and moves shares more than the real 2025-to-2026 change (`docs/doc.md` D058). F4 stands until Thomas decides. Also open: using 2022 leaderboards as 2023's prior season.
+- 2026-11-03: **2023–2025 pitches are re-labeled to the 2026 zone definition; 2026 keeps Savant's labels.** This replaces F4. Done: `data/derived/pitch_zones.parquet`, with 99.2–99.6% agreement on 2026 (`docs/doc.md` D059).
+- 2026-11-03: **2022 leaderboards serve as 2023's prior season** for xwOBA and sprint speed, a narrow exception to A2. "For the shift we're just going to have to start blind." **[assumption]** No 2022 alignment information enters anything; a batter's starting belief is still ASK B2.
+- 2026-11-03: **Rookie flag:** Thomas offered a flag until 150 PAs, or plain shrinkage toward the league. **[assumption, pending his confirmation]** Flag until 150 career PAs, because rookies hit 0.025 xwOBA below the league over those PAs and plain shrinkage overrates them by 0.020 (`docs/doc.md` D062).
+- 2026-11-03: Substep 1.1c is done: `data/derived/pitch_table.parquet` (`docs/doc.md` D063).
+- 2026-11-03: **Thomas confirmed the rookie flag until 150 career PAs**, which replaces the whole-rookie-season assumption, and **the reading of "start blind"** (`docs/doc.md` D064–D065). He is sending 1.2 to a different agent.
+- 2026-11-06 (1.2 Q1): **xwOBA's season prior is the whole history, discounted.** Each hitter's true xwOBA drifts between seasons as a fitted random walk (δ = 0.0125 a season). A season starts from his end-of-last-season posterior, which carries every season back to 2022, then updates with his PAs on earlier dates (`docs/doc.md` D067).
+- 2026-11-06 (1.2 Q2): **Rookies' xwOBA starts from their own fitted prior** (0.293 against 0.303), so every PA has a value. The flag stays until 150 career PAs (D068).
+- 2026-11-06 (1.2 Q2): **A rookie's sprint speed stays missing** on his first date, and all season if he never reaches the board. Fits that use speed drop those PAs (D069).
+- 2026-11-06 (1.2 Q3): **Regular season only** for as-of totals and career PAs. Postseason PAs get the batter's end-of-regular-season values (D070).
+- 2026-11-06: **[assumptions]**
+  - Returning batters with no earlier speed get the rookie speed rule.
+  - Batters on the 2022 boards are never flagged.
+  - "Rookie" means new to our data.
+  - Career PAs count every regular-season PA.
+
+  See D071.
+- 2026-11-06: **D071's assumptions confirmed** (Thomas). A batter with any earlier speed uses his most recent one, however old, shrunk toward the league; shrinking toward his own older speeds was turned down (`docs/doc.md` D074).
+- 2026-11-06 (1.3): **Bunt histories are regular season only.** A postseason bunt doesn't move b (D075).
+- 2026-11-09 (1.3): **PAs follow MLB's play order (D077 option C).** A doubleheader follows MLB's game number, and a suspended game's later part counts on the day it was finished, in the bunt histories and in 1.2's as-of features. Replaces D031 (`docs/doc.md` D078).
+- 2026-11-09 (1.4): **Base-out by lineup slot uses every 2026 regular-season PA.** No postseason; PAs with no first-pitch alignment and PAs in innings 9 and later, extras included, count (`docs/doc.md` D079).
+- 2026-11-09 (stop 2, ASK A2 in PLAN 1.5): **The swing-away models fit on every hitter's no-bunt PAs**, 2023–2025. Pitches before or after a bunt attempt are left out; rarely-bunting hitters only was turned down (D081).
+- 2026-11-09 (stop 2, ASK A3): **Batter-grouped 5-fold CV on 2023–2025 picks the swing and swing-result models** among cell rates, a logit, a logit with zone × feature terms, and gradient boosting: the simplest within one standard error of the best. Take results stay zone × count cell rates. **Per-batter adjustments are measured on 2023–24 → 2025 before they're decided** (D082).
+- 2026-11-11 (1.5a): **D082's five assumptions confirmed** (Thomas): regular season only; the same pitches for all candidates (no-speed pitches dropped); a batter-paired SE for the one-SE rule; sparse cells shrunk; boosting tuned inside the training folds.
+- 2026-11-11: **pandas 3.0.3 and Pillow 12.2.0 reinstalled from PyPI** (Thomas), same versions, with `--no-deps`. Smart App Control blocked the conda-forge builds' DLLs on every try. Undo: `conda install -n baseball --force-reinstall conda-forge::pandas=3.0.3=py311h0610301_0 conda-forge::pillow=12.2.0=py311h17b8079_0`.
+- 2026-11-15 (1.5a): **D084's fitting rules confirmed** (Thomas):
+  - thin cells are shrunk toward their zone's rates, with a fitted strength
+  - the logits use zone and cell columns, speed and xwOBA curves that stay flat beyond the training range, and a ridge penalty tuned on held-out training batters
+  - boosting is tuned the same way
+
+  (D086)
+- 2026-11-15 (1.5a): **Re-run 1.5a with wider tuning ranges** (Thomas, option B), before 1.5b.
+  - C = 0.001 and 7 leaves are added; nothing else changes.
+  - The re-run writes `pitch_models_cv_wide*`, and the first run's files are kept.
+  - Option A, accepting the cell table now, was turned down.
+
+  (D087)
+- 2026-11-16 (1.5a closed): **the swing and swing-result models are zone × count cell rates with no batter features** (Thomas).
+  - Both CV runs chose them (D085, D088).
+  - A further boosting check and C = 100 were turned down.
+
+  (D090)
+- 2026-11-16 (1.5b plan): **1.5b measures both an overall and a by-zone per-batter shift** (Thomas; his conditional answer read as "both", since these are the MDP batter's own rates).
+  - A1b's similar-hitters target is the main version, with a league-only target as a comparison.
+  - Fit on 2023–24, test on 2025.
+  - The six assumptions are confirmed.
+
+  (D091)
+- 2026-11-24: **matplotlib 3.10.9 and kiwisolver 1.5.0 reinstalled from PyPI** (Thomas), same versions, with `--force-reinstall --no-deps`. Smart App Control blocked the conda-forge builds' DLLs on every try. contourpy is also blocked but unused by the project, so it was left as is. Undo: `conda install -n baseball --force-reinstall conda-forge::matplotlib-base=3.10.9=py311h1675fdf_0 conda-forge::kiwisolver=1.5.0=py311h275cad7_0` (D097).
+- 2026-11-24 (1.5b): **every unconverged 1.5b fit is refitted to convergence** (Thomas): the five swing-result fits, restarted from their own answer until the largest projected slope is at most 0.001; k for the by-zone result model is then chosen again (D098).
+- 2026-11-24 (1.5c): **C1** (Thomas, confirming D091 after D096): by-zone per-batter shifts on the cell table for both swing-away models, with the similar-hitters target (A1b) and the league target as a sensitivity; k = 100 for swing, and for the result model the k that wins after the refits. Fit on 2023-2025 with as-of features (D054); the 2023-2026 refit (A1) comes after validation (D098).
+- 2026-11-24 (1.5b refits, by D098's rule): **k = 10 stays the k for the by-zone result model**; the refitted k = 25 and 50 score below it. The k = 10 restart from beta = 0.1 did not meet the slope target; whether it counts as converged is open (D099).
+- 2026-11-24 (1.5b): **the k = 10 restart from beta = 0.1 is accepted as converged** (Thomas): same log likelihood and beta as the chosen fit; slope 0.00123 against 0.001. Measuring the gradient noise and changing the fitting method were turned down (D100).
+- 2026-11-24 (1.5c, Q1): **the take model is fitted on 2023-2025 as it is**; 1.8 measures the Fringe called-strike gap against 2026 (Thomas; D101).
+- 2026-11-24 (1.5c, Q2): **the per-batter shifts weight 2023, 2024 and 2025 equally**, as validated in 1.5b (Thomas; D101).
+- 2026-11-24 (1.5c, Q3): **a hit-by-pitch on a Heart take is treated as impossible** (Thomas): 0 of 135,935 Heart takes in 2023-2025; the class drops out of Heart's shrinkage and its rate is exactly 0. Pooling across zones and a made-up count were turned down (D102).
+- 2026-11-24 (1.5c, Q4): **the take model keeps the 3,051 takes without a speed** (Thomas); it uses no batter features (D102).
+- 2026-11-24 (1.5c-2): **the result model's league fit and its beta = 0.1 restart are accepted as converged** (Thomas), as in D100: log ML flat, restart matches the converged fits (D104).
+- 2026-11-24 (1.5c-3, Q5): **a hitter new in 2026 gets the similar-hitters prior mean, recomputed at every PA from that PA's as-of speed and xwOBA** (Thomas). Fixing it at his first PA and the plain league shift were turned down (D105).
+- 2026-11-24 (1.5c-3, Q6): **a new hitter's PAs with no as-of speed are left out of the 1.8 check** (Thomas), as the fitted models dropped no-speed pitches (D105).
+- 2026-11-24 (1.5c-4, Q7): **the simulator loads the swing-away pieces through `src/buntrl/swing_away.py`, which reads the files already written** (Thomas); a bundled copy was turned down (D107).
+- 2026-11-24 (1.5c-4, Q8): **the in-sample calibration check covers the similar-hitters shifts only** (Thomas) (D107).
+- 2026-11-24 (1.6, Q1): **the fair-bunt outcome model and bunt runner advancement move to 1.7** (Thomas), with the other A6 bunt pieces (D109).
+- 2026-11-24 (1.6, Q3): **runner advancement starts from the base-out state at the ball-in-play pitch, with only that pitch's runs** (Thomas); mid-PA baserunning stays out and is measured in 1.6d (D109).
+- 2026-11-24 (1.6, Q2): **8 ball-in-play classes** (Thomas): out (field_out, force_out, fielders_choice_out), double_play (GIDP, double_play, sac_fly_double_play, triple_play), sac_fly, single, double, triple, home_run, error (field_error, fielders_choice, catcher_interf) (D110).
+- 2026-11-24 (1.6a): **walk-off rule accepted** (Thomas): the game's last PA, bottom half, runs scored on it, no later play in the half-inning (D111-D112).
+- 2026-11-24 (1.6b, Q4): **the ball-in-play CV compares two candidates only** (Thomas): a zone x alignment x base-out cell table and a multinomial logit with smooth speed and xwOBA terms; interactions and boosting turned down (D113).
+- 2026-11-24 (1.6b, Q5): **ball-in-play rows with no as-of speed are dropped** (Thomas), as in the swing models (D113).
+- 2026-11-24 (1.6b, Q4 revisited): **the ball-in-play CV adds candidates c (logit with zone x xwOBA and alignment x speed terms) and d (gradient boosting), with settings still chosen by grid search on an inner hold-out** (Thomas). Replaces the two-candidate answer in D113 (D115).
+- 2026-11-24 (1.6b): **boosting re-run with the mask fix and the leaf grid widened to (3, 7, 15, 31, 63)** for balls in play only (Thomas); 1.5a's grid unchanged (D117).
+- 2026-11-24 (1.6b): **the ball-in-play model is the multinomial logit** (base-out, zone, alignment, smooth speed and xwOBA; impossible classes masked) (Thomas); 2-leaf boosting not run (D119).
+- 2026-11-24 (1.6c, Q6): **runner advancement uses every 2023-2025 swing-away ball in play but walk-offs**, including those without location or alignment (Thomas) (D120).
+- 2026-11-24 (1.6c, Q7): **walk-offs are left out of runner advancement** (Thomas) (D120).
+- 2026-11-24 (1.6c, Q8): **each advancement row is shrunk by empirical Bayes toward its class-and-runners row with outs pooled** (Thomas); the three-out rule to follow (D120).
+- 2026-11-24 (1.6c, Q9): **in the pooled advancement parent, a play moved to three outs becomes "inning over", with 0 runs for outs and double plays and runs kept for other classes; plays that ended their inning count only at their own outs** (Thomas) (D121).
+- 2026-11-25 (1.7, ASK A6 Q10): **bunt pieces use the 24 base-out states, shrunk toward three situation groups (sacrifice, squeeze, bunt for a hit), then the league** (Thomas) (D125).
+- 2026-11-25 (1.7, ASK A6 Q11): **speed groups are terciles of 2023-2025 bunters' as-of speed** (Thomas) (D125).
+- 2026-11-25 (1.7, ASK A6 Q12): **speed enters only the fair-bunt outcome model; the first-attempt count and attempt results are league-level** (Thomas) (D125).
+- 2026-11-25 (1.7c, Q13): **bunt attempt results by zone x count cells, shrunk toward zone, then the league** (Thomas) (D128).
+- 2026-11-25 (1.7c, Q14): **after a failed attempt, bunt / take / swing by zone x count cells, shrunk toward zone, then the league** (Thomas) (D128).
+- 2026-11-25 (1.7d, Q15): **five fair-bunt classes: sac, safe (hits plus error / fielder's choice with no out), out, lead runner out, double play** (Thomas) (D130).
+- 2026-11-25 (1.7d, Q16): **impossible fair-bunt classes by baseball rules** (sac and double play need a runner and < 2 outs; lead runner out needs a runner), and off where no advancement row exists (Thomas) (D130).
+- 2026-11-25 (1.7d, Q17): **fair-bunt cells state x speed x alignment, shrunk toward situation x speed x alignment, then situation, then the league** (Thomas) (D130).
+- 2026-11-25 (1.7d, Q18): **the five rule-allowed bunt rows with no advancement data stay at probability 0** (bases-loaded out and double play with < 2 outs; second-and-third double play with 0 outs) (Thomas) (D132).
+- 2026-11-25 (1.7, Q19): **PLAN 1.7's held-out bunt check runs in 1.8**, with Test 3's 2023-2025 zone fit (Thomas) (D133).
+- 2026-11-25 (1.7e): **1.7e approved; 1.7 closed** (Thomas) (D134-D135).
+- 2026-11-25 (1.8): **1.8 fits Test 3's zone mix on 2023-2025 itself, ahead of Phase 2**, so the 2026 validation runs in Phase 1 (Thomas) (D135).
+- 2026-11-25 (1.8, Q20): **the validation zone fit uses b at ρ = 0.03**; Phase 2 refits Test 3 at ρ̂ (Thomas) (D136).
+- 2026-11-25 (ASK B2, Q21): **every hitter's starting belief is the 2023-2025 league bunt-attempt rate** (Thomas) (D136).
+- 2026-11-25 (ASK B4, Q22): **no pitcher fixed effects in the zone model**; pitcher handedness is a control (Thomas) (D136).
+- 2026-11-25 (1.8, Q23): **the 2026 validation runs with each PA's own controls (main) and with lineup-slot-averaged controls as the MDP uses them (sensitivity)** (Thomas) (D137).
+- 2026-11-25 (1.8b, Q24): **bases-loaded bunt outs turned back on with "runners hold" (+1 out, 0 runs)**, revisiting D132; the double-play rows stay off (Thomas) (D140).
+- 2026-11-25 (1.8b): **the selection in fair-bunt rates (bunts hitters chose) is reported as a limitation**; no correction is possible from the data (Thomas) (D140).
+- 2026-11-25 (1.8d): **1.8d is split into 1.8d-1 (batch engine, main tables with each PA's own controls) and 1.8d-2 (averaged controls, held-out bunt check, RE288 comparison, figures)**; a two-strike foul or missed bunt is its own ending (bunt strikeout); assumed, for Thomas to confirm: `strikeout_double_play` counts as a strikeout and `intent_walk` as "other" (D142).
+- 2026-11-25 (1.8d-1): **the fair-bunt gap by situation is fixed in the piece(s) that carry it (option 1)**: diagnose on 2023-2025, add the situation group there, refit, rerun 1.8d-1 (Thomas) (D143).
+- 2026-11-26 (1.8d-1, option A): **the bunt attempt result and the after-attempt action use situation x zone x count cells, shrunk toward situation x zone, zone, league**; it beat the zone x count form on 2023-24 -> 2025 for both (Thomas chose A; kept by D143's rule) (D144).
+- 2026-11-26 (1.8d-1, option A): **the simulator now uses the situation form of the attempt and after-attempt pieces** (wired in; 1.7e, 1.8b, 1.8c and 1.8d-1 rerun) (D145).
+- 2026-11-26 (1.8d-1, S1): **the after-attempt model gets a situation x zone x strikes level** (cell -> situation x zone x strikes -> situation x zone -> zone -> league); it beat D144's form on 2023-24 -> 2025 (+0.0040, 2.3 SE) and is kept (Thomas chose S1) (D147).
+- 2026-11-26 (1.8d-1): **the remaining sacrifice fair-bunt and bunt-strikeout gaps are reported as limitations** (no first-vs-later-attempt split); **`strikeout_double_play` is a strikeout; PAs ending in an intentional walk are dropped from the validation** (Thomas) (D149). 1.8d-1 closed.
+- 2026-11-26 (1.8d-2, averaged version): **H2 and L2**: each PA's zone mix is averaged over its own lineup slot's 2026 situations (base-out, inning, score) and, independently, its batter's own 2026 batter-hand x pitcher-hand mix; b, speed, xwOBA and count stay the PA's own (Thomas) (D150).
+- 2026-11-26 (1.8d-2, held-out bunt check): **raw covers the first-attempt count, attempt result, after-attempt action and fair-bunt class (empty cells keep their parent's rates); compared by ending shares, bunt metrics and log loss of the actual ending** (Thomas approved the plan) (D151).
+- 2026-11-26 (1.8d-2 figures): **the four 1.8 figures as proposed** (Thomas); earlier bunt-piece versions (D142, D145) are rebuilt by script rather than copied, so the bunt-versions figure comes from results/ (D153).
+- 2026-11-26 (Phase 1 checkpoint): **Phase 1 approved** (`reports/phase_1.md`, with its limitations) (Thomas) (D155).
+- 2026-11-26 (A1 timing): **every simulator piece is refit on 2023-2026 at the start of Phase 3**, after Phase 2 estimates rho-hat and refits the zone mix on 2023-2026, so the MDP's rewards are built once from the final pieces (Thomas chose the recommended option) (D155).
+- 2026-11-26 (2.0, B1): **Tests 1-3 are fit on 2023-2025 and checked on held-out 2026**, with season dummies (2026 predictions use 2025's level) (Thomas) (D156).
+- 2026-11-26 (2.0, A1 and rho-hat): **at the start of Phase 3, Tests 1 and 3 are refit on 2023-2026 with every other piece, and rho-hat is re-picked on 2023-2026**; both rho-hat values are reported (Thomas) (D156; corrects D155's "Phase 2 refits the zone mix on 2023-2026").
+- 2026-11-26 (2.0, B3): **spray angle = atan((hc_x - 125.42)/(198.27 - hc_y)) without Petti's 0.75** (only this version puts the foul lines near +/-45 degrees); field-fixed lanes: 3B below -30, 1B above +30; angles clipped to +/-45; no grounders dropped; pickup distance a control (Thomas) (D156-D158).
+- 2026-11-26 (2.0, B2 and B4): **D136's starting belief (b0 = 0.01287, no burn-in) and no pitcher fixed effects carry over to Tests 1-3** (Thomas) (D156).
+- 2026-11-26 (2.1 plan): **Test 1's rho grid = 20 log-spaced values 0.005-0.2 plus 0.01, 0.03, 0.10, and a no-b baseline; an unpenalized logit with speed and xwOBA splines and batter-clustered SEs; rho-hat's CI from a batter bootstrap** (profile-likelihood interval as a comparison) (Thomas) (D159). Five row and coding assumptions are listed in D159 for confirmation.
+- 2026-11-26 (2.1a bootstrap cost): **200 batter-bootstrap replicates, warm-started from the full-data fit at each rho**, in the background with per-replicate saves (Thomas) (D161).
+- 2026-11-26 (2.1b grid end): **extend Test 1's grid down to 0.0005 and add the rho -> 0 limit model** (Thomas) (D162).
+- 2026-11-26 (type vs. reputation): **A: a two-belief Test 1 diagnostic (slow belief + recent-minus-long-run gap, 52 rate pairs, a decision rule fixed in advance); B after it: a batter fixed-effects robustness check**; the main design and the MDP are unchanged (Thomas) (D163).
+- 2026-11-26 (after plan A): **run plan B now; the MDP belief design is decided later** (Thomas) (D165).
+- 2026-11-26 (MDP belief design, option c): **two beliefs: b_s (rho_s = 0.0005) is a fixed batter feature, b_f (rho_f from Test 1) is in the MDP state; alignment and zone mix use b_s and the gap d = b_f - b_s (zone mix without interactions); bootstrap over rho_f with rho_s fixed; fast grid refined below 0.005 first; notation b_f / b_s and rho_f / rho_s** (Thomas) (D166).
+- 2026-11-26 (PLAN assumption 11): **reworded: the defense's response may vary with speed (Test 1's x speed terms); the pitchers' does not (B5)** (Thomas chose option a) (D168).
+- 2026-11-26 (2.1c-1 mismatch): **diagnose with a season-by-season profile before the bootstrap** (Thomas chose option 1) (D170).
+- 2026-11-26 (after D170): **no bootstrap: a cluster-adjusted profile interval for rho-hat_f, with the per-season values and the sweep; belief coefficients differ by season, shrunk toward the pooled value (2026 and the MDP use the pooled center); design (c) kept, with its bias measured in Phase 3 by also solving a few hitters with both beliefs in the state** (Thomas) (D171).
+- 2026-11-26 (choosing rho_f): **choose rho_f without 2026: fit on 2023-24, pick by 2025 prediction, then test once on 2026 with the 2023-25 fit** (Thomas chose option 2 over a 2026 date split or labeling 2026 as used) (D173). Chosen: rho_f = 0.03.
+- 2026-11-26 (2.1d): **accept rho-hat_f = 0.03 and the center model as the MDP's alignment piece; no curved response for now** (Thomas) (D174).
+- 2026-11-26 (2.2 plan): **Test 2: outcome "safe" (reach with no out) for grounders and fair bunts; one Strategic effect over all grounders (lanes as controls); m = ratio of average changes in P(safe); bunt controls = situation group, outs, batter hand, speed, season** (Thomas) (D175).
+- 2026-11-26 (m): **m is negative by design (Strategic helps grounders, hurts bunts); the fallback values are sizes; the fallback is not triggered** (Thomas approved the clarification) (D179).
+- 2026-11-26 (Test 2 controls): **the grounder model uses pre-swing information only: the hitter's own earlier xBA distribution (10th-90th percentiles, blended with the league by a fitted weight), his ground-ball rate (shrunk), speed, xwOBA, hand, base-out, season; earlier balls since 2023; this ball's xBA, spray angle, lanes and pickup distance dropped. Bunting for a hit keeps the pooled Strategic term, with the raw cell as a caveat** (Thomas) (D180).
+- 2026-12-01 (bunt safe rate, D224): **one P(safe | fair bunt) for sacrifices and bunts for a hit (speed slope from grounders, Strategic), the attempt pieces kept by situation (option a).**
+- 2026-12-01 (bunt for a hit, D223): **D222 was a misreading; Thomas chose to keep bunting for a hit with P(safe) rising with speed, the slope borrowed from third-base-side grounders (+0.085 per ft/s), the level fitted on the bunts.** Quick test: heavy bunting remains.
+- 2026-12-01 (action set, D222): **bunting only in sacrifice situations (runner on first and/or second, none on third, 0-1 out); bunting for a hit out of the action set for now; no cap. Next step: a speed-based P(safe) for bunting for a hit (D221 option 2).** [assumption] D217 skill kept.
+- 2026-11-28 (cap, D218): **the cap limits both the discounted bunt rate from the hitter's start and his long-run bunt rate (from his start).**
+- 2026-11-28 (bunt success, D217): **P(fair) per attempt = a per-batter skill shrunk to the league (empirical Bayes); P(safe | fair) depends only on speed and alignment; the b_f slopes on bunts are dropped.**
+- 2026-11-28 (heart-share checks, D215): **run a within-hitter zone mix and jackknife CIs after the window300 rebuild.**
+- 2026-11-28 (defense response, D211): **response strength learned from the last 28 days with games; the MDP uses it as of the end of 2026.**
+- 2026-11-28 (defense response, D209): **the strength of the defense's response to b_f is learned from a recent window of league play; the window length is chosen on a 2025 walk-forward and tested on 2026.** [assumption] recent coefficients not shrunk.
+- 2026-11-28 (window length, D208): **N = 300 PAs (MDP rho_f = 1/300).**
+- 2026-11-28 (beliefs and bunt success, D207): **b_f = the batter's bunt share over his most recent N PAs across seasons (MDP update with rho_f = 1/N); bunt-success piece as recommended (per-attempt fair by b_f and speed; safe by b_f; by situation group); the b_f effect on bunts extended linearly, not capped.** [assumption] fewer than N earlier PAs filled at b0.
+- 2026-11-28 (cap and mask, D205): **cap enforced as a constrained MDP (per-hitter bunt price lambda, smallest that meets the cap); no bunt action in base-out states with fewer than 25 real 2023-25 bunt PAs (adds _23 2 and 123 2 to D194's mask).**
+- 2026-11-28 (monthly MDPs, D204): **zone mix refit at a month's rho_f only where rho_f differs between months; each month's MDP uses that month's first weekly defense model, hitter inputs kept at entering-2026 values; cap = that season's max + 2 percentage points (0.1725 for 2026).** Confirms D199's +2-points assumption.
+- 2026-11-28 (defense model, D202): **walk-forward: refit weekly through 2026 on data before each date; rho_f chosen at each refit by the log loss of the prior 4 weeks of play; one MDP set per month of 2026.** [assumption] 28-day window ending at the last day of play before the refit.
+- 2026-11-28 (after the Phase 3 gate, D199): **b_s and rho_s removed, one belief b_f (option A: Test 1 and Test 3 refit, rho_f re-picked by D173's protocol); a hard bunt-rate cap set season by season (that season's highest rate among hitters with 200+ PAs, plus 2; 0.1725 for 2026); bunt success to depend on recent bunt frequency and speed; thin-state mask kept.** [assumption] +2 read as percentage points.
+- 2026-11-28 (two-belief bias check): **Jacob Young added, five hitters in all** (`docs/doc.md` D197).
+- 2026-11-28 (two-belief bias check): **David Hamilton added, four hitters in all** (`docs/doc.md` D196).
+- 2026-11-28 (two-belief bias check, D171): **option 1: b_s on the full 0-0.5 grid in 0.005 steps (like b_f), both beliefs moving, on D194's three test hitters, run after the main reward build** (`scripts/phase3_both_beliefs.py`, `dp.BothBeliefsMDP`; `docs/doc.md` D195).
+- 2026-11-28 (squeezes): **squeezes are out of scope: no bunt action with a runner on third and 0-1 outs (8 of 24 states)** (Thomas) (D194).
+- 2026-11-27 (scope): **forward predictions (the A1 refit on 2023-2026 and end-of-2026 MDPs) become future work; all results use the validation version with 2026 as the test season; a "followed the model vs. not" check in 2026 is added to the Phase 3 gate** (Thomas) (D193).
+- 2026-11-27 (Phase 3 hitter values, ASK C1): **validation MDPs use each hitter's values entering 2026 with the 2023-25 pieces; final predictive MDPs use end-of-2026 values with the 2023-2026 pieces; season values start at his actual b_f** (Thomas) (D192).
+- 2026-11-27 (Phase 3 sequencing): **build the MDP on the validated 2023-25 pieces now; run the 2023-2026 refit alongside into a separate folder and swap it in before the final runs** (Thomas) (D191).
+- 2026-11-27 (Phase 2 checkpoint): **Phase 2 approved; in the Phase 3 refit, rho_f is chosen by 2026 log loss from a 2023-25 fit, then refit on 2023-2026; final report due Dec 15** (Thomas) (D190).
+- 2026-11-27 (Test 3): **zone-mix belief coefficients pooled with season dummies; 95% CIs from a 20-group batter jackknife at the main fit's penalty** (Thomas) (D186).
+- 2026-11-27 (scope): **Phase 9 and Phase 5 dropped (H3 not tested); Phase 6 folded into Phase 4; larger substeps on routine work, stops kept at every design choice and phase end** (Thomas) (D185).
+- 2026-11-26 (xBA profile shrinkage): **the blend strength is fitted on 5 equal-mass bins (k = 226.5) and applied to the 50-bin distribution** (Thomas) (D182).
+- 2026-12-02 (main MDP): **midpoint_safe is the main Phase 3 model; bunt-for-a-hit safe 0.24 / 0.33 / 0.42 are the sensitivity sweep** (Thomas) (D230).
+- 2026-12-02 (Phase 3 gate): **approved; midpoint_safe is the Phase 4 MDP; heavy real bunters near zero reported as a limitation; Phase 7 kept for now** (Thomas) (D231).
+- 2026-12-02 (bunt defense): **first- and third-base depth predicted from speed, xwOBA, bunt safe rate and bunt rate, beside the Strategic / Normal label; bunt speed slope 0.189; depth must be tested on predicting P(safe) with controls** (Thomas) (D235-D236).
+- 2026-12-02 (bunt model): **third-base depth responds to b_f and P(safe) responds to depth** (Thomas) (D238). Strength (0.22 or 0.35 per 10 ft) not yet chosen.
+- 2026-12-02 (bunt model): **0.35 depth slope for the full rebuild (depth35_safe); 0.22 as the sensitivity check** (Thomas) (D239).
+- 2026-12-03 (bunt model): **safe skill tried on top of depth, queued as depth35_skill and depth35_full beside depth35_safe** (Thomas) (D240). Main version not chosen.
+- 2026-12-03 (main bunt model): **full skill credit (depth35_full) is the main version if it passes the gate; slow hitters noted as a caveat, no extra penalty** (Thomas) (D241).
+- 2026-12-03 (final test): **xwOBA is rolling when the final model is tested: each 2026 date uses the value known before that PA** (Thomas) (D242). Refresh interval and other rolling inputs still to choose.
+- 2026-12-03: D245: no bunt in `__3 2` and `1_3 2` (so never with third occupied); re-solve the depth35 versions as `_no3` (Thomas, D244 option 1).
+- 2026-12-03: D247: main bunt model = own record with no bunt when third is occupied (`depth35_skill_no3`), replacing D241; the Phase 4 environment may be built before the gate is approved (Thomas).
+- 2026-12-03: D248: main bunt model = full credit with no bunt when third is occupied (`depth35_full_no3`), replacing D247's own record, which is reported beside it; the 2023-2026 refit covers both, full credit first (Thomas).
+- 2026-12-03 (Phase 4 choices, Thomas): D272: (1) pitch-by-pitch simulation from stored pieces; (2) D1: 30 named hitters; (3) D2: learning rate 1/n^0.8, 10% random actions, starting values 0 if that costs no more than 4 hours, 600-PA episodes starting at b_f in [0, 0.2], a pilot and then up to 100 million PAs per run; (4) D3: learned = within 0.1 runs per 600 PAs of the optimum and staying there; (5) E1: no response, half, double, and memory three times longer.
+- 2026-12-03 (Phase 4, cap-bound hitters): D273: the 8 hitters the bunt cap binds run both ways: plain, graded against the uncapped optimum, and charged DP's bunt price (Thomas, option C).
+- 2026-12-03 (Phase 4 full run): D275: all 30 hitters, 20 seeds, both learners, 100 million PAs each, batched (Thomas, option D).
+- 2026-12-03: D253: run a weaker, two-way third-base reaction and a 200-PA memory as sensitivity versions on the 30 hitters and the stars (Thomas).
+- 2026-12-03: D255: power (barrel rate) and lineup context are part of the main model; new main version `depth35_full_pl_no3`, pending the weaker-reaction results (Thomas).
+- 2026-12-03: D257: the weaker third-base reaction is a sensitivity check only; the main model's memory is 200 PAs. Main version `depth35_full_pl200_no3` (Thomas).
+- 2026-12-03 (D259): Thomas approved `depth35_full_pl200_no3` as the final Phase 3 model, after the D258 results: full credit, power, lineup behind him, 200-PA memory, no bunt with third occupied.
+- 2026-12-04 (D261): the final 2026 test refreshes xwOBA, swing tendencies and bunt skill every 10 PAs; sprint speed fixed. Its rates for the 30 hitters go in the main report, instead of a new 2023-2026 refit (Thomas).
+- 2026-12-04: memory sweep values are 10, 25, 50 and 100 PAs (Thomas), replacing rho_f = 0.01, 0.03, 0.10. Where it applies (Phase 7, Phase 8 or both) is still open.
+- 2026-12-04 (D263): the memory sweep is for the playoffs only, at 5, 10, 25, 50 and 100 PAs; responses re-estimated for each memory; playoff-only training if possible (Thomas).
+- 2026-12-04 (D264): playoff experiment choices (Thomas): F4 = blend (alignment, overall pitch mix and overall swing level move from the regular season toward the postseason as far as leave-one-postseason-out supports; bunt results and third-base depth stay regular season); F1 = each hitter's real b_f at the end of the 2026 regular season, by memory; F3 = fixed 28 PAs; F2 = no discounting; no season bunt cap.
+- 2026-12-04 (D265): the postseason level shift lowers swings and bunts by the same amount; swings-only is a sensitivity check (Thomas).
+- 2026-12-05 (D267): Phase 7 approved; memories of 5 and 10 PAs are solved exactly, with the last N actions in the state (Thomas).
+- 2026-12-05 (D268): Phase 8 scope (Thomas): (1) bunt values cut by 0.01, 0.02 and 0.035 runs (the cuts Claude Code proposed; Thomas did not change them), all 612 hitters; (2) player table and H1; (3) speed x xwOBA map; (4) gamma = 0.995; (5) every figure that could be relevant to the report. Dropped: response-strength sweep, RE-table noise, grid step.
+- 2026-12-05: Thomas approved Phase 4 (D281).
+- 2026-12-10 (D284): Phase 8 approved (Thomas). He asked for about 20 relevant figures appended to the end of the report (reports/phase_8.md, figure appendix).
+- 2026-12-10 (D285): Thomas asked for a full draft of the paper; Claude Code drafted overleaf/main.tex following the course report guidelines he pasted.
+- 2026-12-10 (D286): Thomas chose Option A for the code (a condensed, assignment-style copy in submission/, no resimulation).
+- 2026-12-13 (D292): Thomas: submission/ ships only the finished environment and the RL agents (bunt_env, vi_and_pi, q_learning, playoff_series + data/). pipeline/, verify.py and the saved-results CSVs removed (archived in docs/submission_removed_2026-12-13.zip).

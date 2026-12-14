@@ -1,0 +1,66 @@
+\section{Additional figures}
+\label{app:figures}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{fig_opponent_responses.png}
+  \caption{How opponents respond to a hitter's bunting reputation. Each panel compares the model (blue) with real data (grey) by bins of the opponent belief $b_f$, the hitter's bunt share over his last 200 PAs. Left: share of PAs with a Strategic infield alignment in 2026. Middle: share of pitches in the heart of the zone in held-out 2026. Right: the same heart-zone comparison on the zone model's 2023--2025 fit seasons, on the same scale as the middle panel.}
+  \label{fig:fig_opponent_responses}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{fig_bunt_edge_vs_belief.png}
+  \caption{A bunt's immediate edge falls as the reputation grows. For three hitters (Luke Raley, David Hamilton and Trea Turner), each line is the expected runs of a bunt minus a swing in the current PA as $b_f$ rises, with the bases empty, a runner on first, or runners on first and second, all with no outs. Above zero, the bunt is worth more in this PA. Normal alignment.}
+  \label{fig:fig_bunt_edge_vs_belief}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{fig_validation.png}
+  \caption{Validation on real 2026 plate appearances; the grey line marks where model and real data are equal. Left: each hitter's mean run value per swing PA, model against real, for hitters with 200+ swing PAs. Right: each hitter's mean $b_f$ during 2026, real against the model's belief update run at his real bunt rate.}
+  \label{fig:fig_validation}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{fig_rates_by_speed.png}
+  \caption{Mean bunt rate by sprint-speed band for all 612 hitters: the model's advised rate beside the real 2026 rate. The number of hitters in each band is under its label.}
+  \label{fig:fig_rates_by_speed}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\linewidth,height=0.8\textheight,keepaspectratio]{fig_planning_value_hist.png}
+  \caption{What planning for reputation is worth: the planning value (the optimal policy's value minus the myopic policy's, both under the season bunt cap, in runs per 600 PAs) across the 612 hitters. The dashed line marks the median.}
+  \label{fig:fig_planning_value_hist}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\linewidth,height=0.8\textheight,keepaspectratio]{fig_map_rate.png}
+  \caption{Advised long-run bunt rate (\%) for made-up hitters on a grid of sprint speed (ft/s) and xwOBA. Each made-up hitter bats sixth and starts with $b_f$ at the league bunt rate.}
+  \label{fig:fig_map_rate}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\linewidth,height=0.8\textheight,keepaspectratio]{fig_map_planning_value.png}
+  \caption{Planning value (runs per 600 PAs) for the same made-up hitters as Figure~\ref{fig:fig_map_rate}.}
+  \label{fig:fig_map_planning_value}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth,height=0.8\textheight,keepaspectratio]{fig_sensitivity_bunt_cut.png}
+  \caption{What happens if bunts are worth less than estimated. Hitters pick when they bunt, so real bunts may make the bunt look better than it is. Every bunt's value is cut by 0.01, 0.02 and 0.035 runs, and the panels show the mean advised bunt rate (left), the number of hitters advised to bunt at all (middle) and the median planning value (right).}
+  \label{fig:fig_sensitivity_bunt_cut}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\linewidth,height=0.8\textheight,keepaspectratio]{fig_series_bunts.png}
+  \caption{Expected bunts in a 28-PA playoff series under the optimal series policy, the season policy (as if the series never ended) and the myopic rule, by how many PAs the opponent remembers. Mean of the 30 hitters; memories of 5 and 10 PAs are solved exactly.}
+  \label{fig:fig_series_bunts}
+\end{figure}
+

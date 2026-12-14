@@ -1,0 +1,190 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+
+\title{Bunting as Reputation Investment:\\ A Reputation-Augmented MDP for When a Batter Should Bunt}
+\author{Thomas Felton\\ DATA 448 Reinforcement Learning, William \& Mary}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+% DRAFT written by Claude Code at Thomas's request (see Appendix C). Every number comes from a results file
+% named in reports/phase_*.md. Edit freely.
+
+\begin{abstract}
+Historically, bunting has been evaluated one plate appearance (PA) at a time, but a hitter who bunts often may change how pitchers and fielders play him. I model this as a reputation-augmented Markov decision process (MDP) on MLB data. The state includes how likely the opponent believes the hitter is to bunt, and that belief's effects on defensive shifts and pitch location are estimated from 2023--2026 Statcast data. Dynamic programming determines each hitter's exact optimal bunt policy, and tabular Q-learning is graded against it.
+\end{abstract}
+
+\section{Introduction}
+
+\paragraph{The problem} A bunt is when the batter intentionally taps the ball softly into play, either to catch the defense off guard for an easy single or to move the runners already on base into a more favorable position. Whether to bunt is typically judged by the run value of that one PA: does the bunt raise the expected runs scored more than swinging? Opponents recognize the offensive strategy and adjust: the infield plays closer to the batter, and pitchers might throw more strikes. The value of every bunt therefore has two parts: its immediate run value, and how opponents treat the hitter in later PAs. The latter is either a cost (a defense that expects the bunt makes it fail more often) or a benefit (pitchers who expect a bunt may throw more pitches over the plate, favoring hitters swinging away).
+
+\paragraph{Goal} This paper asks: can bunting in presently unfavorable situations create an advantage in future plate appearances?
+
+\paragraph{Related work} Run expectancy and Markov chain models have long been used to value baseball strategy~\cite{lindsey1963,bukiet1997}, and Tango, Lichtman and Dolphin~\cite{tango2007} examined the bunt with run-expectancy tables. Hirotsu and Bickel~\cite{hirotsu2019} valued the sacrifice bunt with an MDP over a nine-inning game, and Cummiskey, Villanti and Crofford~\cite{cummiskey2024} estimated the effect of bunting in extra innings with causal inference. In reinforcement learning (RL), Sidhu and Caffo~\cite{sidhu2014} modeled pitcher decisions as a Markov process and used value iteration to find batting strategies against them. The idea that an action builds a reputation that changes an opponent's later behavior is studied in game theory~\cite{kreps1982}, and agents that model other agents are surveyed by Albrecht and Stone~\cite{albrecht2018}. The bunt models I found value a bunt within one situation, inning or game; here the bunt also changes the opponent's behavior in later PAs, through an estimated belief. My literature search was not complete, so I make no claim that this is the first such model.
+
+\paragraph{Approach} Each hitter gets an MDP whose state holds the base-out situation, the infield alignment and the opponent's belief about how often he bunts, with rewards from a pitch-by-pitch PA simulator. Policy iteration solves it exactly, and Q-learning learns it from simulated PAs. A bunting reputation turns out to be mostly a cost: the optimal policy bunts \emph{less} than a short-sighted (myopic) one for 557 of 612 hitters, planning ahead is worth a median of 0.73 runs per 600 PAs, and in a short playoff series the optimal policy bunts more.
+
+\section{Methodology}
+
+\subsection{Data}
+I use every regular-season pitch from 2023 to 2026 in MLB's Statcast data~\cite{savant}, downloaded through \texttt{pybaseball}~\cite{pybaseball}: 733,328 PAs, of which 1.1\% (2023) to 1.7\% (2026) include a bunt attempt. The hitters are the 612 batters of 2026 with a Savant sprint speed. Each is described by his sprint speed, xwOBA, barrel rate and fair-bunt skill, shrunk toward similar hitters when his sample is small; Appendix~\ref{app:terms} defines every baseball term used in this report. Statcast records the infield alignment before each pitch, which I group into Strategic (any shift beyond a slight shade) or Normal; I use the alignment on a PA's first pitch. Simulator pieces are fitted on 2023--2025, and 2026 is held out to validate them.
+
+\subsection{The reputation MDP}
+Each hitter has his own MDP $(\mathcal{S}, \mathcal{A}, P, r, \gamma)$:
+\begin{itemize}
+  \item \textbf{State} $s = (\text{base-out}, b_f, f)$: one of 24 base-out situations (8 runner configurations $\times$ 3 outs), the belief $b_f$ on a grid of 101 points from 0 to 0.5, and the alignment $f$ (Strategic or Normal), for $24 \times 101 \times 2 = 4{,}848$ states. The belief $b_f$ is the share of his last 200 PAs in which he tried to bunt. It stands for the opponent's estimate of how likely he is to bunt next, built only from what the opponent has seen him do.
+  \item \textbf{Actions} $a = 0$ (swing away) or $a = 1$ (bunt at least once in the PA). There are few real bunts with a runner on third base, and including them in our environment skewed the bunt values to heavily, so they were excluded.
+  \item \textbf{Reward} the expected RE24 run value of the PA, $r(s,a) = \mathbb{E}[\text{RE}(s') - \text{RE}(s) + \text{runs scored}]$. It is computed exactly from a pitch-by-pitch simulator in which each pitch location depends on $b_f$, rates of  swings, takes and bunts are fitted by zone and count, probability of a successful bunt is a function of speed, as well as the alignment and third base depth.
+  \item \textbf{Transitions} $b_f' = (1-\rho_f)\, b_f + \rho_f \cdot \mathbf{1}[\text{bunt}]$ with $\rho_f = 1/200$, an exponential stand-in for the 200-PA window, rounded at random to a neighboring grid point so its mean is kept. The next base-out state is drawn from the hitter's real 2026 distribution for his lineup slot, and the next alignment is drawn from a logistic model of $P(\text{Strategic} \mid b_f', \text{speed}, \text{xwOBA}, \text{base-out}')$ fitted on 726,216 PAs.
+  \item \textbf{Discount} $\gamma = 0.999$, an effective horizon of about 1,000 PAs (a little under two seasons).
+\end{itemize}
+Base-out and alignment are drawn fresh each PA, so PAs are linked only through the belief: base-out and alignment decide which action is immediately beneficial, and $b_f$ carries the future.
+
+\paragraph{Opponent responses} The share of PAs with a Strategic alignment rises from 8.5\% for hitters with $b_f \le 0.005$ to 22.4\% for $b_f > 0.1$ in real 2026 data. Pitchers throw more pitches in the heart of the zone as $b_f$ rises: 2.8 percentage points more from $b_f = 0$ to $0.2$ (23.7 to 26.6), about a 12 percent increase. This may be partly because weaker hitters bunt more often, rather than a reaction to the bunts themselves, but an interesting finding regardless. The zone model is calibrated on its 2023--2025 fit seasons but predicts too few heart pitches in 2026 (Appendix~\ref{app:details}). The third baseman plays closer as $b_f$ rises, and each foot closer lowers a fair bunt's log-odds of being safe by 0.035. This depth is a learned estimate from season-average positions (Section~\ref{sec:building}), not a measured position in each PA (Figure~\ref{fig:fig_opponent_responses}).
+
+\paragraph{Season bunt cap} Each hitter's bunt rate is capped at 17.25\%, the highest real 2026 rate among hitters with 200+ PAs plus 2 points, making this a constrained MDP~\cite{altman1999}: a per-bunt price $\lambda$, found by bisection, is subtracted from the bunt reward. The cap binds for 16 of 612 hitters. The cap was implemented due to unrealistic >50\% bunt rates being predicted.
+
+\subsection{Building the environment}
+
+\paragraph{Thin data} In 2023--2025, 22 of the 48 base-out $\times$ alignment cells have fewer than 10 fair bunts, and only 44 bunts for a hit faced a Strategic alignment. I pool sparse cells toward their parent groups by shrinkage and fit each hitter's bunt skill as a random effect shrunk to the league. With third base occupied, the model would have to borrow its safe rate from bases-empty bunts (48 real fair bunts with two outs), and the model's defense could not react to bunting in such a rare situation, so I removed bunting there.
+
+\paragraph{Real bunts are reliant on the defense} Hitters bunt when the defense lets them, and the data does not reveal why: among fair bunts for a hit, slow hitters were safe more often than fast ones (0.50--0.62 against 0.42--0.53), the opposite of what speed should do. I think this is because slower hitters are more selective about when they bunt. Regardless, a simulator that gives every hitter these chosen outcomes overvalues the bunt. The first complete environment's optimal policy bunted in a median 58\% of PAs, and a later version needed the cap for 466 of 612 hitters. I made a few adjustments (a per-hitter bunt skill, a speed effect, and finally a safe rate that depends on third-base depth), which led to a full rebuild of the rewards.
+
+\paragraph{The defense is only partly observed} Strategic lumps multiple types of shifts together (infield in, corners in, guard lines) and no public per-PA source separates them. Savant's fielder positions were only available as season averages split by park and batter. Hitters who bunted more often saw the third baseman play closer on average, and my environment matched that relationship. A per-pitch record of every fielder's position, linked to the PA, is the dataset that would most improve this model.
+
+\subsection{Solution methods}
+Figure~\ref{fig:flow} (Appendix~\ref{app:details}) summarizes the pipeline.
+
+\paragraph{Dynamic programming} Policy iteration~\cite{puterman1994,sutton2018} gives each hitter's exact optimal policy $\pi^*$ in the constructed environment, and value iteration checks it. I compare $\pi^*$ with three baselines scored exactly in the same MDP: never bunt, bunt at the hitter's real 2026 rate, and \emph{myopic}, which bunts whenever doing so is immediately beneficial, ignoring future rewards. The \emph{planning value}, the value of $\pi^*$ minus that of the myopic policy, measures what reputation is worth. Values are in runs per 600 PAs (about one season).
+
+\paragraph{Q-learning} DP needs full knowledge of the opponent's strategy, which a real hitter does not have. To find out whether the optimal policy can be learned without that knowledge, from experience alone, I use tabular Q-learning~\cite{watkins1992,sutton2018}:
+\[
+Q(s,a) \leftarrow Q(s,a) + \alpha \left[ r + \gamma \max_{a'} Q(s',a') - Q(s,a) \right].
+\]
+Q-learning is model-free and off-policy, and the state space fits in a table, so its greedy policy can be scored exactly against $\pi^*$. Its reward is one simulated PA's run value, whose mean equals DP's reward. Three learners differ only in what they see: the exact $b_f$ (4,848 states), $b_f$ in 10 ranges (480 states), or no $b_f$ (48 states). A learner's \emph{loss} is the exact value of $\pi^*$ minus the exact value of its greedy policy.
+
+\paragraph{Playoff series} A finite-horizon version covers a 28-PA series (4 PA's x 7 games) with no discounting and no cap, solved by backward induction, with postseason data moving the alignment and run levels toward playoff play. The opponent's memory is varied from 5 to 200 PAs.
+
+\section{Results}
+\label{sec:results}
+
+\paragraph{Experimental setting} All 612 hitters are solved by DP as they entered 2026, in two versions of bunt success: \emph{full credit} (main), where every hitter starts from the safe rate real bunters achieve on bunts for a hit (about 0.51), adjusted for speed, alignment and depth, and \emph{own record}, where it comes from his own shrunk 2023--2025 bunts. Q-learning is run for 30 selected hitters, three learners and 20 seeds each, 100 million PAs per run.
+
+\paragraph{Validation} Policy and value iteration agree in every state for all 612 hitters. On held-out 2026 PAs, the simulator's expected run value per PA was $-0.0061$ against an actual $-0.0024$, a gap of 0.0036 runs, and the simulated belief tracks the real one (correlation 0.97 across hitters). Where the model says bunt, it claims a gain of 0.035 runs per PA; the 199 real bunts in those spots came in 0.012 runs below the model (SE 0.028), neither confirming nor ruling out that gain.
+
+\paragraph{Optimal policies} Under full credit the mean advised bunt rate, 2.1\% of PAs, is close to the real 2026 mean of 2.3\% (Table~\ref{tab:dp}), but the rank correlation between advised and real rates is only 0.30 (361 hitters with 200+ PAs). Faster hitters are advised to bunt more and better hitters less. Two groups disagree with real behavior: fast stars who never bunt (e.g.\ Trea Turner, Byron Buxton) are advised to bunt 12--15\% of the time, and heavy real bunters (e.g.\ David Hamilton, Taylor Walls) about 0\%.
+
+\paragraph{Reputation is mostly a cost} The optimal policy bunts less than the myopic one for 557 of 612 hitters, because a bunt's immediate edge over a swing shrinks as $b_f$ rises: the third baseman moves in and the alignment changes (Figure~\ref{fig:fig_bunt_edge_vs_belief}). The planning value is small, a median of 0.73 runs per 600 PAs under full credit. It is largest for hitters with a low xwOBA, for whom a bunt costs less, but not only for fast, low-xwOBA hitters: 246 of the 377 hitters with a planning value of at least 0.5 runs are outside that group.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Learner (states) & Mean loss & Median & Range & Hitters learned ($\le 0.1$) \\
+\midrule
+Exact $b_f$ (4,848) & 0.42 & 0.39 & 0.16--0.70 & 0 \\
+$b_f$ in 10 ranges (480) & 0.21 & 0.19 & 0.09--0.46 & 2 \\
+No $b_f$ (48) & 0.39 & 0.13 & 0--2.60 & 12 \\
+\midrule
+Never bunt / myopic (median) & \multicolumn{4}{l}{0.17 / 0.64} \\
+\bottomrule
+\end{tabular}
+\caption{Q-learning loss against the exact optimum after 100 million PAs (runs per 600 PAs; mean of 20 seeds per hitter, summarized over 30 hitters).}
+\label{tab:q}
+\end{table}
+
+\paragraph{Q-learning} The learner that sees $b_f$ in 10 ranges does best (Table~\ref{tab:q}): its mean loss is half that of the exact-$b_f$ learner, and it is clearly better for 23 of 30 hitters (95\% interval excludes 0) and worse for none. The optimal policy changes little between neighboring beliefs, so 101 separate rows spread the same experience over ten times as many cells. The belief-blind learner is all or nothing: it matches the optimum for 12 hitters, but when the best policy changes with $b_f$ (bunt while the reputation is low, stop as it grows) it loses up to 2.6 runs. Learning also beats planning with a badly wrong model: a DP planner that assumes the opponent does not respond loses a median 8.15 runs, and every learner overtakes it within 100,000 PAs for 26--28 of the 30 hitters. Still, 100 million PAs is about 170,000 seasons, far more experience than any real hitter gets.
+
+\paragraph{Playoff series} Knowing the series ends means bunting more (Figure~\ref{fig:fig_series_bunts}). With the season's 200-PA memory, most of a bunt's reputation cost falls after the series, so the optimal series plan is close to the myopic one: for the 30 test hitters it bunts 7.9 times in 28 PAs on average, against 3.3 for the season policy. I read these counts as an upper bound. The 30 hitters include several fast hitters the season model already over-advises, the series has no bunt cap, and a bunt's immediate value is the least certain input in the model. In real 2023--2026 postseasons, hitters bunted in 1.6\% of PAs (204 of 12,682), and no batter bunted more than 6 times in one series. The gains are also small, as optimal bunting beats never bunting by only 0.08--0.16 runs per series. My conclusion here is that, while the model predicts a bunt rate that is clearly too high, the evidence argues that teams should bunt more.
+
+\paragraph{Sensitivity} The advice depends heavily on how much a bunt is worth. Taking 0.01 runs off every bunt halves the mean advised rate (to 1.1\%), and taking off 0.035 leaves 95 of 612 hitters bunting at all, though the order of hitters holds (rank correlation 0.92 and 0.60). A shorter horizon ($\gamma = 0.995$) raises the mean rate to 3.4\%. With the weaker within-hitter third-base reaction, the median planning value for 42 test hitters falls from 0.33 to 0.03. This data is very sensitive, and a perfect environment is simply outside the scope of this coarse data.
+
+\section{Discussion and conclusion}
+In this model, a bunting reputation is mostly a cost: a hitter who plans ahead bunts less, a playoff hitter bunts more, and planning is worth under a run per season for most hitters. Q-learning learns the policy best when it sees a coarse version of the belief.
+
+\paragraph{Limitations} All results are inside a fitted model and are associations, not causal effects. Bunts are rare, the ones in the data were chosen by the hitter, and the defense is observed only coarsely, so the bunt's value and the defense's reaction, the inputs the advice depends on most, are the least certain. 2026 was used to compare model versions, so it is not an untouched test.
+
+\paragraph{Future work} A per-pitch dataset of every fielder's position would allow a causal estimate of how defenses react to a hitter's changes in bunting. The model should be refit on 2023--2026 and its advice tested against real outcomes. In particular, 2026 pitchers threw about 1 point more heart pitches than the zone model predicts, and its heart share rises with $b_f$ faster than 2026's, which may be affecting the run values behind the rewards. Matching the 2026 level barely moved the advice in a 30-hitter test (mean advised rate 6.55\% to 6.65\%); the slope is untested.
+
+\begin{thebibliography}{99}
+\bibitem{albrecht2018} S.~V. Albrecht and P.~Stone. Autonomous agents modelling other agents: A comprehensive survey and open problems. \emph{Artificial Intelligence}, 258:66--95, 2018.
+\bibitem{altman1999} E.~Altman. \emph{Constrained Markov Decision Processes}. Chapman \& Hall/CRC, 1999.
+\bibitem{bukiet1997} B.~Bukiet, E.~R. Harold, and J.~L. Palacios. A Markov chain approach to baseball. \emph{Operations Research}, 45(1):14--23, 1997.
+\bibitem{cummiskey2024} K.~Cummiskey, L.~Villanti, and I.~Crofford. Bunting and the ghost runner: a causal inference approach. arXiv:2404.06587, 2024.
+\bibitem{hirotsu2019} N.~Hirotsu and J.~E. Bickel. Using a Markov decision process to model the value of the sacrifice bunt. \emph{Journal of Quantitative Analysis in Sports}, 15(4):327--344, 2019.
+\bibitem{kreps1982} D.~M. Kreps and R.~Wilson. Reputation and imperfect information. \emph{Journal of Economic Theory}, 27(2):253--279, 1982.
+\bibitem{lindsey1963} G.~R. Lindsey. An investigation of strategies in baseball. \emph{Operations Research}, 11(4):477--501, 1963.
+\bibitem{puterman1994} M.~L. Puterman. \emph{Markov Decision Processes: Discrete Stochastic Dynamic Programming}. Wiley, 1994.
+\bibitem{pybaseball} J.~LeDoux and contributors. pybaseball (Python package). \url{https://github.com/jldbc/pybaseball}.
+\bibitem{savant} MLB Advanced Media. Baseball Savant / Statcast search. \url{https://baseballsavant.mlb.com}.
+\bibitem{sidhu2014} G.~Sidhu and B.~Caffo. MONEYBaRL: Exploiting pitcher decision-making using reinforcement learning. \emph{Annals of Applied Statistics}, 8(2):926--955, 2014.
+\bibitem{sutton2018} R.~S. Sutton and A.~G. Barto. \emph{Reinforcement Learning: An Introduction}. MIT Press, 2nd edition, 2018.
+\bibitem{tango2007} T.~M. Tango, M.~G. Lichtman, and A.~E. Dolphin. \emph{The Book: Playing the Percentages in Baseball}. Potomac Books, 2007.
+\bibitem{watkins1992} C.~J.~C.~H. Watkins and P.~Dayan. Q-learning. \emph{Machine Learning}, 8(3--4):279--292, 1992.
+\end{thebibliography}
+
+\clearpage
+\appendix
+
+\section{Baseball terms}
+\label{app:terms}
+\begin{itemize}
+  \item \textbf{Plate appearance (PA)} One batter's turn at the plate, from the first pitch until he is out or reaches base.
+  \item \textbf{Bunt} The batter holds the bat out and taps the ball softly into play instead of swinging. A \emph{sacrifice} bunt gives up an out to move runners forward; a \emph{bunt for a hit} tries to reach base before the throw; a \emph{squeeze} bunts with a runner on third so he can score. A bunt is \emph{fair} if it stays in fair territory and \emph{safe} if the batter reaches base.
+  \item \textbf{Base-out state} Which bases have runners (8 combinations) and how many outs there are (0, 1 or 2): 24 states.
+  \item \textbf{RE24 run value} The run expectancy (RE) of a base-out state is the average number of runs scored from that state to the end of the inning. A PA's run value is RE after the PA minus RE before it, plus any runs scored during it.
+  \item \textbf{xwOBA} Expected weighted on-base average: expected run production based on contact quality (exit speed and launch angle for batted balls, fixed values for walks and strikeouts). A typical hitter is about .320.
+  \item \textbf{Barrel rate} The share of a hitter's batted balls hit with the exit speed and launch angle that most often produce extra-base hits; a measure of power.
+  \item \textbf{Sprint speed} A runner's top speed in feet per second over his fastest one-second window, from Statcast.
+  \item \textbf{Fair-bunt skill} How much more or less often than the league a hitter's bunt attempts stay fair, estimated from his own attempts and shrunk toward the league when he has few.
+  \item \textbf{Infield alignment} Where the infielders stand before a pitch, as Statcast labels it. \emph{Strategic} covers any shift beyond a slight shade (for example the infield in, the corners in, or guarding the lines); \emph{Normal} is the standard setup or a slight shade.
+  \item \textbf{Pitch zones} Savant's attack zones: \emph{heart} (the middle of the strike zone), \emph{shadow} (the edges, called fringe in the code), \emph{chase} (just outside) and \emph{waste} (far outside).
+  \item \textbf{Shrinkage} Pulling a small-sample estimate toward a group average, in proportion to how little data it rests on.
+\end{itemize}
+
+\section{Model details}
+\label{app:details}
+\paragraph{Zone definition and calibration} In 2026 Savant changed its attack-zone definition: locations are measured at mid-plate, and each batter's zone is fixed from his height. I re-labeled every 2023--2025 pitch to the 2026 definition (the rule reproduces Savant's 2026 labels on 99.6\% of pitches); without that, the 2023--2025 heart share would read 2.9 points higher. On its 2023--2025 fit seasons the zone model is calibrated: real and predicted heart shares agree within 0.1 points in every belief bin but the top one ($-0.3$). On held-out 2026 it predicts 1.0 point too few heart pitches overall (25.5\% real vs.\ 24.5\%), with the gap shrinking to 0 in the top bin (Figure~\ref{fig:fig_opponent_responses}: middle panel for 2026, right panel for 2023--2025). Even on one definition, pitchers appear to have thrown more heart pitches in 2026, a change the model cannot see.
+
+\paragraph{Opponent models} The alignment model's response to the belief is taken from the last 28 days of league play. In a batter-jackknife check of an earlier fit (a 300-PA belief), the heart-share increase from $b_f = 0$ to $0.1$ was 1.5 points (95\% CI 0.9 to 2.1). A DP planner that gets the response's strength wrong by a factor of 2 loses only 0.11--0.20 runs per 600 PAs, and learners overtake it for about a third of hitters, after millions of PAs.
+
+\begin{figure}[h]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[node distance=0.55cm and 0.6cm, every node/.style={font=\small},
+  box/.style={draw, rounded corners, align=center, minimum height=0.95cm, text width=3.1cm, fill=gray!8},
+  key/.style={draw, rounded corners, align=center, minimum height=0.95cm, text width=3.1cm, fill=blue!8},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}]
+\node[box] (data) {Statcast 2023--2026\\ pitches, alignments, sprint speed};
+\node[box, right=of data] (sim) {Pitch-by-pitch PA simulator (fit 2023--25)};
+\node[box, below=of sim] (opp) {Opponent responses to $b_f$: alignment, zones, 3B depth};
+\node[key, right=of sim] (mdp) {Per-hitter MDP\\ $(\text{base-out}, b_f, f)$, 4,848 states};
+\node[key, right=of mdp] (dp) {DP: policy \& value iteration $\Rightarrow \pi^*$};
+\node[key, below=of dp] (q) {Q-learning (exact / ranges / no $b_f$) from simulated PAs};
+\node[box, below=of mdp] (series) {28-PA playoff series (backward induction)};
+\node[box, below=of q] (grade) {Loss vs.\ $\pi^*$; baselines; validation on 2026};
+\draw[arr] (data) -- (sim); \draw[arr] (data) |- (opp);
+\draw[arr] (sim) -- (mdp); \draw[arr] (opp) -- (mdp);
+\draw[arr] (mdp) -- (dp); \draw[arr] (mdp) -- (q); \draw[arr] (mdp) -- (series);
+\draw[arr] (dp.east) -- ++(0.35,0) |- (grade.east); \draw[arr] (q) -- (grade);
+\end{tikzpicture}}
+\caption{Pipeline. Data feed the PA simulator and the opponent-response models; together they define one MDP per hitter, which is solved exactly by DP and learned by Q-learning, and every learner is graded against the exact optimum on the same MDP.}
+\label{fig:flow}
+\end{figure}
+
+\section{AI use}
+This project used Claude Code (Anthropic; model Claude Opus 5.5) under the course's statement B. At my direction, it wrote and tested the code, and ran the data pulls and analyses; I chose the research question and made every modeling decision, and checked the results. A dated log of what it built in each phase is in \texttt{docs/ai\_use\_log.md}, and every design decision is recorded in \texttt{docs/decisions.md}.
+
+\clearpage
+\input{appendix_figures}
+
+\end{document}
